@@ -106,6 +106,12 @@ impl crate::app::View for CommonAttributes {
         ui.add(image.fit_to_exact_size([192.0, 96.0].into()))
             .on_hover_text(&self.friendly_name);
     }
+    fn approximate_size(&self, ctx: &egui::Context) -> egui::Vec2 {
+        let sz = [192.0, 96.0].into();
+        let image = egui::Image::new(self.uri());
+        let tlr = image.load_for_size(ctx, sz);
+        image.calc_size(sz, tlr.as_ref().ok().and_then(|t| t.size()))
+    }
 }
 
 pub trait ShipModule {

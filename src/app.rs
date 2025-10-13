@@ -1,13 +1,13 @@
-use egui::Layout;
 use crate::{ShipModule, SlotType};
 
 pub trait View {
     fn ui(&self, ui: &mut egui::Ui);
+    fn approximate_size(&self, ctx: &egui::Context) -> egui::Vec2;
 }
 
 // #[derive(serde::Deserialize, serde::Serialize)]
-pub struct ViewableModule {
-    module: Box<dyn ShipModule>,
+pub struct ViewableModule<'a> {
+    module: Box<&'a dyn ShipModule>,
     visible: bool,
     legal: bool
 }
@@ -22,12 +22,13 @@ impl Default for ModuleCategory {
 }
 
 #[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq, Clone, Copy)]
-enum WeaponSubCategory {
-    All, Guns, LaserWeapons, ParticleWeapons, Missiles, PlasmaWeapons
+enum ModuleSubCategory {
+    All, Guns, LaserWeapons, ParticleWeapons, Missiles, PlasmaWeapons,
+    Batteries, HeatSinks, UtilityModules
 }
 
-impl Default for WeaponSubCategory {
-    fn default() -> Self { WeaponSubCategory::All }
+impl Default for ModuleSubCategory {
+    fn default() -> Self { ModuleSubCategory::All }
 }
 
 // We derive Deserialize/Serialize so we can persist app state on shutdown.
@@ -49,8 +50,9 @@ pub struct TIShipDesigner {
     radiators: Vec<Box<crate::Radiator>>,
     utility_modules: Vec<Box<crate::UtilityModule>>,
     visible_category: ModuleCategory,
-    visible_nose_weapons: WeaponSubCategory,
-    visible_hull_weapons: WeaponSubCategory,
+    visible_nose_weapons: ModuleSubCategory,
+    visible_hull_weapons: ModuleSubCategory,
+    visible_utility_modules: ModuleSubCategory
 }
 
 impl Default for TIShipDesigner {
@@ -70,8 +72,9 @@ impl Default for TIShipDesigner {
             radiators: crate::load_radiators(),
             utility_modules: crate::load_utility_modules(),
             visible_category: ModuleCategory::All,
-            visible_nose_weapons: WeaponSubCategory::All,
-            visible_hull_weapons: WeaponSubCategory::All,
+            visible_nose_weapons: ModuleSubCategory::All,
+            visible_hull_weapons: ModuleSubCategory::All,
+            visible_utility_modules: ModuleSubCategory::All
         }
     }
 }
@@ -86,12 +89,13 @@ impl TIShipDesigner {
 
         // Load previous app state (if any).
         // Note that you must enable the `persistence` feature for this to work.
-        if let Some(storage) = cc.storage {
-            // eframe::get_value(storage, eframe::APP_KEY).unwrap_or_default()
-            Default::default()
-        } else {
-            Default::default()
-        }
+        // if let Some(storage) = cc.storage {
+        //     // eframe::get_value(storage, eframe::APP_KEY).unwrap_or_default()
+        //     Default::default()
+        // } else {
+        //     Default::default()
+        // }
+        Default::default()
     }
 }
 
@@ -130,157 +134,171 @@ impl eframe::App for TIShipDesigner {
 
             let calculated_height = max_height *
                 (match self.visible_category {
-                    ModuleCategory::HullWeapons | ModuleCategory::NoseWeapons => {0.2},
+                    ModuleCategory::HullWeapons | ModuleCategory::NoseWeapons
+                    | ModuleCategory::Utility => {0.2},
                     _ => {0.25}}
                 );
-
-            egui::ScrollArea::vertical().max_height(calculated_height).auto_shrink(false)
-                .show(ui, |ui| {
-                    let mut visible: Vec<Box<&dyn ShipModule>> = vec![];
-                        fn display<'a, T: ShipModule>(visible: &mut Vec<Box<&'a dyn ShipModule>>,
-                                                      group: &'a Vec<Box<T>>) {
-                            visible.extend(
-                                group.iter().map(|it| {Box::new(&**it as &dyn ShipModule)})
-                            );
+            let mut visible: Vec<Box<&dyn ShipModule>> = vec![];
+            fn display<'a, T: ShipModule>(visible: &mut Vec<Box<&'a dyn ShipModule>>,
+                                          group: &'a Vec<Box<T>>) {
+                visible.extend(
+                    group.iter().map(|it| {Box::new(&**it as &dyn ShipModule)})
+                );
+            }
+            fn display_if<'a, T: ShipModule>(visible: &mut Vec<Box<&'a dyn ShipModule>>,
+                                             group: &'a Vec<Box<T>>,
+                                             filter: fn(&&Box<T>) -> bool) {
+                visible.extend(
+                    group.iter().filter(filter)
+                        .map(|it| {Box::new(&**it as &dyn ShipModule)})
+                );
+            }
+            match self.visible_category {
+                ModuleCategory::Armor => {
+                    display(&mut visible, &self.armor);
+                }
+                ModuleCategory::NoseWeapons => {
+                    match self.visible_nose_weapons {
+                        ModuleSubCategory::Guns => {
+                            display_if(&mut visible, &self.naval_guns,
+                                       |it| {it.slot_type() == SlotType::NOSE});
+                            display_if(&mut visible, &self.magnetic_guns,
+                                       |it| {it.slot_type() == SlotType::NOSE});
                         }
-                        fn display_if<'a, T: ShipModule>(visible: &mut Vec<Box<&'a dyn ShipModule>>,
-                                                      group: &'a Vec<Box<T>>,
-                                                      filter: fn(&&Box<T>) -> bool) {
-                            visible.extend(
-                                group.iter().filter(filter)
-                                    .map(|it| {Box::new(&**it as &dyn ShipModule)})
-                            );
+                        ModuleSubCategory::LaserWeapons => {
+                            display_if(&mut visible, &self.laser_weapons,
+                                       |it| {it.slot_type() == SlotType::NOSE});
                         }
-                    match self.visible_category {
-                        ModuleCategory::Armor => {
-                            display(&mut visible, &self.armor);
+                        ModuleSubCategory::ParticleWeapons => {
+                            display_if(&mut visible, &self.particle_weapons,
+                                       |it| {it.slot_type() == SlotType::NOSE});
                         }
-                        ModuleCategory::NoseWeapons => {
-                            match self.visible_nose_weapons {
-                                WeaponSubCategory::Guns => {
-                                    display_if(&mut visible, &self.naval_guns,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                    display_if(&mut visible, &self.magnetic_guns,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                }
-                                WeaponSubCategory::LaserWeapons => {
-                                    display_if(&mut visible, &self.laser_weapons,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                }
-                                WeaponSubCategory::ParticleWeapons => {
-                                    display_if(&mut visible, &self.particle_weapons,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                }
-                                WeaponSubCategory::PlasmaWeapons => {
-                                    display_if(&mut visible, &self.plasma_weapons,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                }
-                                WeaponSubCategory::Missiles => { unreachable!(); }
-                                WeaponSubCategory::All => {
-                                    display_if(&mut visible, &self.naval_guns,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                    display_if(&mut visible, &self.magnetic_guns,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                    display_if(&mut visible, &self.laser_weapons,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                    display_if(&mut visible, &self.particle_weapons,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                    display_if(&mut visible, &self.plasma_weapons,
-                                               |it| {it.slot_type() == SlotType::NOSE});
-                                }
-                            }
+                        ModuleSubCategory::PlasmaWeapons => {
+                            display_if(&mut visible, &self.plasma_weapons,
+                                       |it| {it.slot_type() == SlotType::NOSE});
                         }
-                        ModuleCategory::HullWeapons => {
-                            match self.visible_hull_weapons {
-                                WeaponSubCategory::Guns => {
-                                    display_if(&mut visible, &self.naval_guns,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                    display_if(&mut visible, &self.magnetic_guns,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                }
-                                WeaponSubCategory::LaserWeapons => {
-                                    display_if(&mut visible, &self.laser_weapons,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                }
-                                WeaponSubCategory::ParticleWeapons => {
-                                    display_if(&mut visible, &self.particle_weapons,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                }
-                                WeaponSubCategory::PlasmaWeapons => {
-                                    display_if(&mut visible, &self.plasma_weapons,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                }
-                                WeaponSubCategory::Missiles => {
-                                    display_if(&mut visible, &self.missiles,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                }
-                                WeaponSubCategory::All => {
-                                    display_if(&mut visible, &self.naval_guns,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                    display_if(&mut visible, &self.magnetic_guns,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                    display_if(&mut visible, &self.laser_weapons,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                    display_if(&mut visible, &self.particle_weapons,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                    display_if(&mut visible, &self.plasma_weapons,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                    display_if(&mut visible, &self.missiles,
-                                               |it| {it.slot_type() == SlotType::HULL});
-                                }
-                            }
+                        ModuleSubCategory::Missiles => { unreachable!(); }
+                        ModuleSubCategory::All => {
+                            display_if(&mut visible, &self.naval_guns,
+                                       |it| {it.slot_type() == SlotType::NOSE});
+                            display_if(&mut visible, &self.magnetic_guns,
+                                       |it| {it.slot_type() == SlotType::NOSE});
+                            display_if(&mut visible, &self.laser_weapons,
+                                       |it| {it.slot_type() == SlotType::NOSE});
+                            display_if(&mut visible, &self.particle_weapons,
+                                       |it| {it.slot_type() == SlotType::NOSE});
+                            display_if(&mut visible, &self.plasma_weapons,
+                                       |it| {it.slot_type() == SlotType::NOSE});
                         }
-                        ModuleCategory::Utility => {
-                            display(&mut visible, &self.batteries);
-                            display(&mut visible, &self.heat_sinks);
-                            display(&mut visible, &self.utility_modules);
-                        }
-                        ModuleCategory::Drives => {
-                            display(&mut visible, &self.drives);
-                        }
-                        ModuleCategory::Reactors => {
-                            display(&mut visible, &self.power_plants);
-                        }
-                        ModuleCategory::Radiators => {
-                            display(&mut visible, &self.radiators);
-                        }
-                        ModuleCategory::All => {
-                            display(&mut visible, &self.drives);
-                            display(&mut visible, &self.power_plants);
-                            display(&mut visible, &self.radiators);
-                            display(&mut visible, &self.batteries);
-                            display(&mut visible, &self.heat_sinks);
-                            display(&mut visible, &self.utility_modules);
-                            display(&mut visible, &self.naval_guns);
-                            display(&mut visible, &self.magnetic_guns);
-                            display(&mut visible, &self.laser_weapons);
-                            display(&mut visible, &self.particle_weapons);
-                            display(&mut visible, &self.plasma_weapons);
-                            display(&mut visible, &self.missiles);
-                        }
+                        _ => unreachable!()
                     }
-
-                    let visible: Vec<Box<&dyn ShipModule>> = visible.into_iter().filter(|it| {
-                        !it.attributes().data_name.contains("Alien")
-                        && it.attributes().icon_resource != ""
-                    }).collect();
-                    ui.with_layout(
-                        egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true),
-                        |ui| {
-                            visible.iter().for_each(|it| {
-                                it.attributes().ui(ui)
-                            })
+                }
+                ModuleCategory::HullWeapons => {
+                    match self.visible_hull_weapons {
+                        ModuleSubCategory::Guns => {
+                            display_if(&mut visible, &self.naval_guns,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                            display_if(&mut visible, &self.magnetic_guns,
+                                       |it| {it.slot_type() == SlotType::HULL});
                         }
-                    );
-            });
+                        ModuleSubCategory::LaserWeapons => {
+                            display_if(&mut visible, &self.laser_weapons,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                        }
+                        ModuleSubCategory::ParticleWeapons => {
+                            display_if(&mut visible, &self.particle_weapons,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                        }
+                        ModuleSubCategory::PlasmaWeapons => {
+                            display_if(&mut visible, &self.plasma_weapons,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                        }
+                        ModuleSubCategory::Missiles => {
+                            display_if(&mut visible, &self.missiles,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                        }
+                        ModuleSubCategory::All => {
+                            display_if(&mut visible, &self.naval_guns,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                            display_if(&mut visible, &self.magnetic_guns,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                            display_if(&mut visible, &self.laser_weapons,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                            display_if(&mut visible, &self.particle_weapons,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                            display_if(&mut visible, &self.plasma_weapons,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                            display_if(&mut visible, &self.missiles,
+                                       |it| {it.slot_type() == SlotType::HULL});
+                        }
+                        _ => unreachable!()
+                    }
+                }
+                ModuleCategory::Utility => {
+                    match self.visible_utility_modules {
+                        ModuleSubCategory::Batteries => {
+                            display(&mut visible, &self.batteries);
+                        }
+                        ModuleSubCategory::HeatSinks => {
+                            display(&mut visible, &self.heat_sinks);
+                        }
+                        ModuleSubCategory::UtilityModules => {
+                            display(&mut visible, &self.utility_modules);
+                        }
+                        ModuleSubCategory::All => {
+                            display(&mut visible, &self.batteries);
+                            display(&mut visible, &self.heat_sinks);
+                            display(&mut visible, &self.utility_modules);
+                        }
+                        _ => unreachable!()
+                    }
+                }
+                ModuleCategory::Drives => {
+                    display(&mut visible, &self.drives);
+                }
+                ModuleCategory::Reactors => {
+                    display(&mut visible, &self.power_plants);
+                }
+                ModuleCategory::Radiators => {
+                    display(&mut visible, &self.radiators);
+                }
+                ModuleCategory::All => {
+                    display(&mut visible, &self.drives);
+                    display(&mut visible, &self.power_plants);
+                    display(&mut visible, &self.radiators);
+                    display(&mut visible, &self.batteries);
+                    display(&mut visible, &self.heat_sinks);
+                    display(&mut visible, &self.utility_modules);
+                    display(&mut visible, &self.naval_guns);
+                    display(&mut visible, &self.magnetic_guns);
+                    display(&mut visible, &self.laser_weapons);
+                    display(&mut visible, &self.particle_weapons);
+                    display(&mut visible, &self.plasma_weapons);
+                    display(&mut visible, &self.missiles);
+                }
+            }
+
+            let visible: Vec<Box<&dyn ShipModule>> = visible.into_iter().filter(|it| {
+                !it.attributes().data_name.contains("Alien")
+                    && it.attributes().icon_resource != ""
+                    && it.attributes().icon_resource != "shipbuildericons/ICO_Unknown"
+            }).collect();
+            let mut sec = crate::scroll_else_centered::ScrollElseCentered {
+                items: visible,
+                forced_height: calculated_height
+            };
+            ui.add(&mut sec);
 
             {
                 let width = max_width * 0.6;
-                let item_count = if self.visible_category == ModuleCategory::HullWeapons {
-                    6f32
-                } else { 5f32 };
+                let item_count = match self.visible_category {
+                    ModuleCategory::NoseWeapons => 5f32,
+                    ModuleCategory::HullWeapons => 6f32,
+                    ModuleCategory::Utility => 4f32,
+                    _ => 0f32
+                };
                 let add_submenu_button =
-                    |ui: &mut egui::Ui, attr: &mut WeaponSubCategory, category, name: &'static str| {
+                    |ui: &mut egui::Ui, attr: &mut ModuleSubCategory, category, name: &'static str| {
                         if ui.add(
                             egui::Button::selectable(
                                 *attr == category,
@@ -290,28 +308,33 @@ impl eframe::App for TIShipDesigner {
                             *attr = category;
                         };
                     };
-                if self.visible_category == ModuleCategory::HullWeapons
-                    || self.visible_category == ModuleCategory::NoseWeapons {
+                if item_count != 0f32 {
                     let vspace = ctx.style().spacing.item_spacing.y;
                     ui.add_sized([max_width, max_height * 0.05 - vspace], |ui: &mut egui::Ui| {
                         ui.horizontal_centered(|ui| {
                             ui.add_space(max_width * 0.2);
                             match self.visible_category {
                                 ModuleCategory::HullWeapons => {
-                                    add_submenu_button(ui, &mut self.visible_hull_weapons, WeaponSubCategory::All, "ALL");
-                                    add_submenu_button(ui, &mut self.visible_hull_weapons, WeaponSubCategory::Guns, "GUNS");
-                                    add_submenu_button(ui, &mut self.visible_hull_weapons, WeaponSubCategory::LaserWeapons, "LASERS");
-                                    add_submenu_button(ui, &mut self.visible_hull_weapons, WeaponSubCategory::ParticleWeapons, "PARTICLES");
-                                    add_submenu_button(ui, &mut self.visible_hull_weapons, WeaponSubCategory::PlasmaWeapons, "PLASMA");
-                                    add_submenu_button(ui, &mut self.visible_hull_weapons, WeaponSubCategory::Missiles, "MISSILES");
+                                    add_submenu_button(ui, &mut self.visible_hull_weapons, ModuleSubCategory::All, "ALL");
+                                    add_submenu_button(ui, &mut self.visible_hull_weapons, ModuleSubCategory::Guns, "GUNS");
+                                    add_submenu_button(ui, &mut self.visible_hull_weapons, ModuleSubCategory::LaserWeapons, "LASERS");
+                                    add_submenu_button(ui, &mut self.visible_hull_weapons, ModuleSubCategory::ParticleWeapons, "PARTICLES");
+                                    add_submenu_button(ui, &mut self.visible_hull_weapons, ModuleSubCategory::PlasmaWeapons, "PLASMA");
+                                    add_submenu_button(ui, &mut self.visible_hull_weapons, ModuleSubCategory::Missiles, "MISSILES");
                                 },
                                 ModuleCategory::NoseWeapons => {
-                                    add_submenu_button(ui, &mut self.visible_nose_weapons, WeaponSubCategory::All, "ALL");
-                                    add_submenu_button(ui, &mut self.visible_nose_weapons, WeaponSubCategory::Guns, "GUNS");
-                                    add_submenu_button(ui, &mut self.visible_nose_weapons, WeaponSubCategory::LaserWeapons, "LASERS");
-                                    add_submenu_button(ui, &mut self.visible_nose_weapons, WeaponSubCategory::ParticleWeapons, "PARTICLES");
-                                    add_submenu_button(ui, &mut self.visible_nose_weapons, WeaponSubCategory::PlasmaWeapons, "PLASMA");
+                                    add_submenu_button(ui, &mut self.visible_nose_weapons, ModuleSubCategory::All, "ALL");
+                                    add_submenu_button(ui, &mut self.visible_nose_weapons, ModuleSubCategory::Guns, "GUNS");
+                                    add_submenu_button(ui, &mut self.visible_nose_weapons, ModuleSubCategory::LaserWeapons, "LASERS");
+                                    add_submenu_button(ui, &mut self.visible_nose_weapons, ModuleSubCategory::ParticleWeapons, "PARTICLES");
+                                    add_submenu_button(ui, &mut self.visible_nose_weapons, ModuleSubCategory::PlasmaWeapons, "PLASMA");
                                 },
+                                ModuleCategory::Utility => {
+                                    add_submenu_button(ui, &mut self.visible_utility_modules, ModuleSubCategory::All, "ALL");
+                                    add_submenu_button(ui, &mut self.visible_utility_modules, ModuleSubCategory::Batteries, "BATTERIES");
+                                    add_submenu_button(ui, &mut self.visible_utility_modules, ModuleSubCategory::HeatSinks, "HEAT SINKS");
+                                    add_submenu_button(ui, &mut self.visible_utility_modules, ModuleSubCategory::UtilityModules, "UTILITY MODULES");
+                                }
                                 _ => {}
                             }
                         }).response
@@ -358,7 +381,7 @@ impl eframe::App for TIShipDesigner {
 
             ui.add(egui::github_link_file!(
                 "https://github.com/periodically-makes-puns/ti-ship-designer-web/blob/main/",
-                "Source code."
+                "(source code)"
             ));
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
